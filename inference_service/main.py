@@ -93,7 +93,7 @@ def run_inference(image_bytes: bytes, confidence: float) -> dict:
     # ── 可选：生成标注可视化图片（base64） ──
     output_image_value: Optional[str] = None
     if OUTPUT_IMAGE_ENABLED and results.boxes is not None and len(results.boxes) > 0:
-        plotted = results.plot(labels=False, line_width=2)  # 不标注 designId 文字，线宽固定 2px
+        plotted = results.plot(labels=False, conf=False, line_width=2)  # 不标注 designId/置信度文字，线宽固定 2px
         ret, buf = cv2.imencode(".jpg", plotted, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ret:
             output_image_value = base64.b64encode(buf.tobytes()).decode("utf-8")
