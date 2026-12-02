@@ -210,40 +210,35 @@ export async function recognitionImageMatchRoutes(app: FastifyInstance) {
 
       const recognizedImageBase64 = extractOutputImageBase64(roboflowRaw);
 
-      // Build imgUrl/designId/name map from best match model's partsJson
+      // imgUrl 只按 designId 匹配：从全部模型的 partsJson 建 designID -> 零件信息映射（不限于最佳匹配模型）
       type PartInfo = { imgUrl: string | null; designId: string | null; name: string | null };
-      const partInfoByName = new Map<string, PartInfo>();
       const partInfoByDesignId = new Map<string, PartInfo>();
-      if (matches.length > 0) {
-        const bestModel = models.find((m) => m.id === matches[0].id);
-        if (bestModel) {
-          for (const item of extractPartsWithImgUrl(bestModel.partsJson)) {
-            const trimmedName = typeof item.name === 'string' ? item.name.trim() : '';
-            const info: PartInfo = {
-              imgUrl: item.imgUrl ?? null,
-              designId: item.designId ?? null,
-              name: trimmedName || null
-            };
-            if (item.name) {
-              partInfoByName.set(normalizePartKey(item.name), info);
-            }
-            if (item.designId) {
-              partInfoByDesignId.set(normalizeDesignId(item.designId), info);
-            }
+      for (const model of models) {
+        for (const item of extractPartsWithImgUrl(model.partsJson)) {
+          const designId = normalizeDesignId(item.designId);
+          if (!designId || partInfoByDesignId.has(designId)) {
+            continue;
           }
+          const trimmedName = typeof item.name === 'string' ? item.name.trim() : '';
+          partInfoByDesignId.set(designId, {
+            imgUrl: item.imgUrl ?? null,
+            designId,
+            name: trimmedName || null
+          });
         }
       }
 
       const enrichedRecognizedParts: RecognizedPart[] = recognizedParts.map((p) => {
-        const designIdInfo = p.designId ? partInfoByDesignId.get(normalizeDesignId(p.designId)) : undefined;
-        const info = designIdInfo || partInfoByName.get(normalizePartKey(p.name || ''));
+        const designIdKey = normalizeDesignId(p.designId);
+        const info = designIdKey ? partInfoByDesignId.get(designIdKey) : undefined;
         // 通过 designId 命中时，用模型零件的 name 覆盖识别出的纯数字名称；模型 name 为空则保留原值
-        const name = designIdInfo && designIdInfo.name ? designIdInfo.name : p.name;
+        const name = info && info.name ? info.name : p.name;
         return {
           ...p,
           name,
           imgUrl: info?.imgUrl ?? null,
-          designId: info?.designId ?? null
+          // 未命中零件库时保留识别项自身的 designId（取自检测类别名），避免误置 null
+          designId: (info ? info.designId : p.designId) ?? null
         };
       });
 
@@ -643,7 +638,8 @@ function normalizeDesignId(value: unknown): string {
 
 function extractNumericDesignId(value: string): string | null {
   const normalized = normalizeDesignId(value);
-  return /^\d+$/.test(normalized) ? normalized : null;
+  // 设计号格式：纯数字或数字+字母后缀（如 3003、3068b、85984），与 YOLO 类名一致
+  return /^\d+[a-z]?$/i.test(normalized) ? normalized : null;
 }
 
 function buildRequestCounters(parts: InputPart[]): {
