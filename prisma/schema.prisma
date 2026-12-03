@@ -103,6 +103,64 @@ model RecommendedModel {
   @@index([createdAt(sort: Desc)])
 }
 
+model AiJob {
+  id          String   @id
+  userId      String   @map("user_id")
+  prompt      String
+  clientJobId String?  @map("client_job_id")
+  status      String   @default("queued")
+  modelId     String?  @map("model_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("ai_jobs")
+}
+
+model AiModelMeta {
+  modelId      String    @id @map("model_id")
+  userId       String    @map("user_id")
+  prompt       String
+  reviewStatus String    @default("private") @map("review_status")
+  featured     Boolean   @default(false)
+  coverUrl     String?   @map("cover_url")
+  parts        Int?
+  colors       Int?
+  reviewNote   String?   @map("review_note")
+  reviewedBy   String?   @map("reviewed_by")
+  reviewedAt   DateTime? @map("reviewed_at")
+  publishedAt  DateTime? @map("published_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([reviewStatus, publishedAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("ai_model_meta")
+}
+
+model RecognitionRecord {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  imageUrl          String?   @map("image_url")
+  annotatedImageUrl String?   @map("annotated_image_url")
+  coverUrl          String?   @map("cover_url")
+  kindCount         Int       @default(0) @map("kind_count")
+  totalPieces       Int       @default(0) @map("total_pieces")
+  topMatchName      String?   @map("top_match_name")
+  topMatchScore     Float?    @map("top_match_score")
+  missingPartCount  Int       @default(0) @map("missing_part_count")
+  status            String    @default("success")
+  errorCode         String?   @map("error_code")
+  errorMessage      String?   @map("error_message")
+  processingMs      Int?      @map("processing_ms")
+  resultJson        Json?     @map("result_json")
+  deletedAt         DateTime? @map("deleted_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("recognition_records")
+}
+
 model Feedback {
   id        Int      @id @default(autoincrement())
   title     String   @db.VarChar(100)

@@ -1,5 +1,6 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { PrismaClient } from '@prisma/client';
+import { optionalAuth } from '../../plugins/auth';
 import { LocalStorageService } from '../../services/local-storage.service';
 import { RoboflowService } from '../../services/roboflow.service';
 import { UploadedFile } from '../../types';
@@ -93,7 +94,10 @@ type ModelDetailResponse = {
 };
 
 export async function recognitionImageMatchRoutes(app: FastifyInstance) {
-  app.post('/match', async (request, reply) => {
+  app.post('/match', { preHandler: optionalAuth }, async (request, reply) => {
+    const startedAt = Date.now();
+    const requestUserId = request.user?.userId ?? null;
+    let requestImageUrl: string | null = null;
     try {
       const parsedInput = await parseImageInput(request);
       if (parsedInput.hasBothInputs) {
@@ -112,6 +116,7 @@ export async function recognitionImageMatchRoutes(app: FastifyInstance) {
       }
 
       const imageUrl = parsedInput.imageUrl.trim();
+      requestImageUrl = imageUrl;
       const topK = clampPositiveInt(parsedInput.topK, 4, 20);
       const minConfidence = clampFloat(parsedInput.minConfidence, 0.6, 0, 1);
       const includeModelDetail = !!parsedInput.includeModelDetail;
@@ -247,6 +252,8 @@ export async function recognitionImageMatchRoutes(app: FastifyInstance) {
         minConfidence: number;
         includeModelDetail: boolean;
         recognizedImageBase64: string | null;
+        recordId?: string | null;
+        annotatedImageUrl?: string | null;
         recognizedParts: RecognizedPart[];
         matches: ReturnType<typeof toResponseItem>[];
         modelDetail?: ModelDetailResponse;
@@ -304,6 +311,50 @@ export async function recognitionImageMatchRoutes(app: FastifyInstance) {
         await prisma.appStats.update({ where: { id: 1 }, data: { matchCount: { increment: 1 } } }).catch(() => {});
       }
 
+      // 识别记录（方案 A）：登录用户的识别结果自动落库；标注图转存为永久 URL
+      if (requestUserId) {
+        try {
+          let annotatedImageUrl: string | null = null;
+          if (recognizedImageBase64) {
+            annotatedImageUrl = await storageService.uploadFile(
+              {
+                filename: `recognition-${Date.now()}.jpg`,
+                mimetype: 'image/jpeg',
+                encoding: 'binary',
+                data: Buffer.from(recognizedImageBase64, 'base64')
+              },
+              'recognition-images'
+            );
+          }
+          const top = matches[0];
+          const record = await prisma.recognitionRecord.create({
+            data: {
+              userId: requestUserId,
+              imageUrl,
+              annotatedImageUrl,
+              coverUrl: annotatedImageUrl ?? imageUrl,
+              kindCount: enrichedRecognizedParts.length,
+              totalPieces: enrichedRecognizedParts.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0),
+              topMatchName: top?.name ?? null,
+              topMatchScore: top ? Number((top.similarity * 100).toFixed(2)) : null,
+              missingPartCount: top?.missingPartCount ?? 0,
+              status: 'success',
+              processingMs: Date.now() - startedAt,
+              resultJson: {
+                recognizedParts: enrichedRecognizedParts,
+                matches: matches.map(toResponseItem),
+                minConfidence,
+                topK
+              } as object
+            }
+          });
+          responseData.recordId = record.id;
+          responseData.annotatedImageUrl = annotatedImageUrl;
+        } catch (e: any) {
+          request.log.error({ error: e.message, stack: e.stack }, 'Save recognition record failed');
+        }
+      }
+
       return reply.send({
         success: true,
         message: 'Image recognition matching completed',
@@ -322,6 +373,21 @@ export async function recognitionImageMatchRoutes(app: FastifyInstance) {
         });
       }
       request.log.error({ error: error.message, stack: error.stack }, 'Image recognition match failed');
+      // 失败也保留记录（参数校验类 400 除外）
+      if (requestUserId) {
+        await prisma.recognitionRecord
+          .create({
+            data: {
+              userId: requestUserId,
+              imageUrl: requestImageUrl,
+              status: 'failed',
+              errorCode: /timeout|fetch failed|ECONNREFUSED/i.test(error.message || '') ? 'DOWNSTREAM_ERROR' : 'INTERNAL_ERROR',
+              errorMessage: error.message,
+              processingMs: Date.now() - startedAt
+            }
+          })
+          .catch(() => {});
+      }
       return reply.code(500).send({
         success: false,
         message,

@@ -429,6 +429,53 @@ export async function modelQueryRoutes(app: FastifyInstance) {
       }
     }
   );
+
+  // 推荐模型（趣搭「推荐模型」Tab：官方免费模型 + 说明书）
+  app.get(
+    '/recommended',
+    {
+      preHandler: optionalAuth,
+      schema: {
+        tags: ['Models'],
+        summary: '获取推荐模型列表（官方免费模型 + 说明书）',
+        querystring: {
+          type: 'object',
+          properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } }
+        }
+      }
+    },
+    async (request, reply) => {
+      try {
+        const query = (request.query ?? {}) as { limit?: number };
+        const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 50);
+        const rows = await prisma.recommendedModel.findMany({
+          orderBy: { createdAt: 'desc' },
+          take: limit
+        });
+        return reply.send({
+          success: true,
+          message: 'Recommended models fetched successfully',
+          data: rows.map((r) => ({
+            id: r.id,
+            setNumber: r.setNumber,
+            name: r.name,
+            series: r.series,
+            partCount: r.partCount,
+            price: r.price,
+            ageRating: r.ageRating,
+            description: r.description,
+            coverUrl: r.coverUrl,
+            displayUrl: r.displayUrl,
+            detailUrls: r.detailUrls,
+            createdAt: r.createdAt
+          }))
+        });
+      } catch (error: any) {
+        request.log.error({ error: error.message, stack: error.stack }, 'Fetch recommended models failed');
+        return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
+      }
+    }
+  );
 }
 
 function toModelResponse<

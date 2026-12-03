@@ -37,6 +37,11 @@ export const config = {
     serviceUrl: process.env.INFERENCE_SERVICE_URL || '',
     timeoutMs: Number.isFinite(parsedRoboflowTimeoutMs) ? parsedRoboflowTimeoutMs : 15000
   },
+  ai: {
+    // 一句话生成服务（design-service）：测试 5179 / 生产 5178
+    designServiceUrl: process.env.DESIGN_SERVICE_URL || 'http://127.0.0.1:5179',
+    timeoutMs: 60000
+  },
   hunyuan3d: {
     secretId: process.env.HUNYUAN3D_SECRET_ID || '',
     secretKey: process.env.HUNYUAN3D_SECRET_KEY || '',
