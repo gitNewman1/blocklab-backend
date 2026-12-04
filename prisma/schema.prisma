@@ -138,6 +138,17 @@ model AiModelMeta {
   @@map("ai_model_meta")
 }
 
+model AiModelLike {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  modelId   String   @map("model_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, modelId])
+  @@index([modelId])
+  @@map("ai_model_likes")
+}
+
 model RecognitionRecord {
   id                String    @id @default(uuid())
   userId            String    @map("user_id")

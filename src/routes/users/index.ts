@@ -49,7 +49,8 @@ export async function userRoutes(app: FastifyInstance) {
                 platform:     { type: 'string' },
                 scanCount:    { type: 'integer' },
                 workCount:    { type: 'integer' },
-                likeCount:    { type: 'integer' }
+                likeCount:    { type: 'integer' },
+                receivedLikes: { type: 'integer' }
               }
             }
           }
@@ -70,9 +71,95 @@ export async function userRoutes(app: FastifyInstance) {
       if (!user) return reply.code(404).send({ success: false, message: 'User not found', error: 'USER_NOT_FOUND' });
 
       const likeCount = await prisma.workLike.count({ where: { work: { userId } } });
+      // 获赞总数：本人作品的被赞数 + 本人 AI 模型的被赞数
+      const myModelIds = (await prisma.aiModelMeta.findMany({ where: { userId }, select: { modelId: true } }))
+        .map((m) => m.modelId);
+      const receivedLikes = likeCount + (myModelIds.length
+        ? await prisma.aiModelLike.count({ where: { modelId: { in: myModelIds } } })
+        : 0);
       const { _count, id, ...rest } = user as any;
-      return reply.send({ success: true, data: { userId: id, ...rest, workCount: _count.works, likeCount } });
+      return reply.send({ success: true, data: { userId: id, ...rest, workCount: _count.works, likeCount, receivedLikes } });
     } catch (error: any) {
+      return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // 我的点赞列表：我点赞过的作品与 AI 模型（按点赞时间倒序）
+  app.get('/my-likes', {
+    preHandler: requireAuth,
+    schema: {
+      tags: ['Users'],
+      summary: '我的点赞列表（作品 + AI 模型）',
+      querystring: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          cursor: { type: 'string', description: '分页游标：上一页最后一条的点赞时间' }
+        }
+      }
+    }
+  }, async (request, reply) => {
+    try {
+      const query = (request.query ?? {}) as { limit?: number; cursor?: string };
+      const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 50);
+      const cursor = query.cursor ? new Date(query.cursor) : null;
+      const since = cursor && !Number.isNaN(cursor.valueOf()) ? { createdAt: { lt: cursor } } : {};
+
+      const [workLikes, aiLikes] = await Promise.all([
+        prisma.workLike.findMany({
+          where: { userId: request.user!.userId, ...since },
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+          include: { work: { select: { id: true, name: true, imageUrl: true, isPublic: true, reviewStatus: true } } }
+        }),
+        prisma.aiModelLike.findMany({
+          where: { userId: request.user!.userId, ...since },
+          orderBy: { createdAt: 'desc' },
+          take: limit
+        })
+      ]);
+
+      const items: Array<Record<string, unknown>> = [];
+      for (const wl of workLikes) {
+        if (!wl.work) continue;
+        items.push({
+          type: 'work',
+          refId: String(wl.work.id),
+          title: wl.work.name,
+          coverUrl: wl.work.imageUrl,
+          isPublic: wl.work.isPublic,
+          likedAt: wl.createdAt
+        });
+      }
+      const aiIds = aiLikes.map((l) => l.modelId);
+      const metas = aiIds.length
+        ? await prisma.aiModelMeta.findMany({ where: { modelId: { in: aiIds } } })
+        : [];
+      const metaMap = new Map(metas.map((m) => [m.modelId, m]));
+      for (const al of aiLikes) {
+        const meta = metaMap.get(al.modelId);
+        items.push({
+          type: 'aiModel',
+          refId: al.modelId,
+          title: meta?.prompt ?? null,
+          coverUrl: meta?.coverUrl ?? null,
+          isPublic: meta?.reviewStatus === 'approved',
+          likedAt: al.createdAt
+        });
+      }
+
+      items.sort((a, b) => new Date(b.likedAt as string).getTime() - new Date(a.likedAt as string).getTime());
+      const page = items.slice(0, limit);
+      return reply.send({
+        success: true,
+        message: 'My likes fetched',
+        data: page,
+        nextCursor: items.length > limit && page.length
+          ? (page[page.length - 1].likedAt as Date).toISOString()
+          : null
+      });
+    } catch (error: any) {
+      request.log.error({ error: error.message, stack: error.stack }, 'My likes list failed');
       return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
     }
   });

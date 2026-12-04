@@ -10,6 +10,27 @@ const designService = new DesignService();
 
 const TERMINAL_JOB_STATUSES = ['done', 'failed'];
 
+/** 批量统计 AI 模型点赞数与当前用户是否已赞 */
+async function likeStats(modelIds: string[], viewerId?: string | null) {
+  const ids = Array.from(new Set(modelIds));
+  const counts = ids.length
+    ? await prisma.aiModelLike.groupBy({ by: ['modelId'], where: { modelId: { in: ids } }, _count: { _all: true } })
+    : [];
+  const countMap = new Map(counts.map((c) => [c.modelId, c._count._all]));
+  const likedSet = new Set<string>();
+  if (viewerId && ids.length) {
+    const liked = await prisma.aiModelLike.findMany({
+      where: { userId: viewerId, modelId: { in: ids } },
+      select: { modelId: true }
+    });
+    for (const l of liked) likedSet.add(l.modelId);
+  }
+  return {
+    likeCount: (modelId: string) => countMap.get(modelId) ?? 0,
+    liked: (modelId: string) => likedSet.has(modelId)
+  };
+}
+
 const REVIEW_STATUSES = ['private', 'pending', 'approved', 'rejected'] as const;
 
 type AiModelMetaRow = {
@@ -235,10 +256,16 @@ export async function aiRoutes(app: FastifyInstance) {
           orderBy: { updatedAt: 'desc' },
           take: limit
         });
+        const stats = await likeStats(metas.map((m) => m.modelId), request.user?.userId ?? null);
         return reply.send({
           success: true,
           message: 'Featured AI models fetched',
-          data: metas.map((m) => ({ ...toModelCard(m as AiModelMetaRow), isAi: true }))
+          data: metas.map((m) => ({
+            ...toModelCard(m as AiModelMetaRow),
+            likeCount: stats.likeCount(m.modelId),
+            liked: stats.liked(m.modelId),
+            isAi: true
+          }))
         });
       }
 
@@ -254,6 +281,10 @@ export async function aiRoutes(app: FastifyInstance) {
         orderBy: { createdAt: 'desc' },
         take: 50
       });
+      const stats = await likeStats(
+        jobs.filter((j) => j.modelId).map((j) => j.modelId as string),
+        request.user!.userId
+      );
       const cards = [];
       for (const job of jobs) {
         const view = await syncJob(job);
@@ -269,6 +300,8 @@ export async function aiRoutes(app: FastifyInstance) {
           coverUrl: meta?.coverUrl ?? null,
           parts: meta?.parts ?? null,
           colors: meta?.colors ?? null,
+          likeCount: view.modelId ? stats.likeCount(view.modelId) : 0,
+          liked: view.modelId ? stats.liked(view.modelId) : false,
           reviewStatus: meta?.reviewStatus ?? 'private',
           createdAt: job.createdAt
         });
@@ -312,6 +345,8 @@ export async function aiRoutes(app: FastifyInstance) {
           coverUrl: meta?.coverUrl ?? absoluteUrl((detail.previews as string[] | undefined)?.[0]),
           parts: detail.partsJson?.totalParts ?? null,
           colors: detail.partsJson?.totalKinds ?? null,
+          likeCount: await prisma.aiModelLike.count({ where: { modelId } }),
+          liked: !!request.user && !!(await prisma.aiModelLike.findUnique({ where: { userId_modelId: { userId: request.user.userId, modelId } } })),
           partMeshes: detail.partMeshes ?? [],
           partsJson: detail.partsJson ?? null,
           stepsJson: detail.stepsJson ?? null,
@@ -327,6 +362,7 @@ export async function aiRoutes(app: FastifyInstance) {
 
   // 灵感广场：仅 approved，cursor 分页（cursor=上一页最后一条的 publishedAt）
   app.get('/plaza', {
+    preHandler: optionalAuth,
     schema: {
       tags: ['AI'],
       summary: '灵感广场列表（仅审核通过的 AI 模型）',
@@ -350,10 +386,16 @@ export async function aiRoutes(app: FastifyInstance) {
       });
       const hasMore = metas.length > limit;
       const page = hasMore ? metas.slice(0, limit) : metas;
+      const stats = await likeStats(page.map((m) => m.modelId), request.user?.userId ?? null);
       return reply.send({
         success: true,
         message: 'Plaza fetched',
-        data: page.map((m) => ({ ...(toModelCard(m as AiModelMetaRow) as object), isAi: true })),
+        data: page.map((m) => ({
+          ...(toModelCard(m as AiModelMetaRow) as object),
+          likeCount: stats.likeCount(m.modelId),
+          liked: stats.liked(m.modelId),
+          isAi: true
+        })),
         nextCursor: hasMore ? (page[page.length - 1] as AiModelMetaRow).publishedAt?.toISOString() ?? null : null
       });
     } catch (error: any) {
@@ -425,6 +467,53 @@ export async function aiRoutes(app: FastifyInstance) {
       });
     } catch (error: any) {
       request.log.error({ error: error.message, stack: error.stack }, 'AI unpublish failed');
+      return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // 切换式点赞/取消点赞 AI 模型（灵感广场、灵感库、模型详情均适用）
+  app.post('/models/:modelId/like', {
+    preHandler: requireAuth,
+    schema: {
+      tags: ['AI'],
+      summary: '点赞或取消点赞 AI 模型',
+      params: { type: 'object', required: ['modelId'], properties: { modelId: { type: 'string' } } }
+    }
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { modelId } = request.params as { modelId: string };
+      const userId = request.user!.userId;
+      const meta = await prisma.aiModelMeta.findUnique({ where: { modelId } });
+      if (!meta) {
+        return reply.code(404).send({ success: false, message: '模型不存在', error: 'AI_MODEL_NOT_FOUND' });
+      }
+      const existing = await prisma.aiModelLike.findUnique({
+        where: { userId_modelId: { userId, modelId } }
+      });
+      if (existing) {
+        await prisma.aiModelLike.delete({ where: { id: existing.id } });
+      } else {
+        await prisma.aiModelLike.create({ data: { userId, modelId } });
+        // 点赞通知：通知模型作者（自己点赞不发）
+        if (meta.userId !== userId) {
+          await notify({
+            userId: meta.userId,
+            type: 'like_received',
+            title: '收到新点赞',
+            body: `有人赞了你的 AI 模型「${meta.prompt}」`,
+            refType: 'aiModel',
+            refId: modelId
+          });
+        }
+      }
+      const likeCount = await prisma.aiModelLike.count({ where: { modelId } });
+      return reply.send({
+        success: true,
+        message: existing ? 'Unliked' : 'Liked',
+        data: { modelId, liked: !existing, likeCount }
+      });
+    } catch (error: any) {
+      request.log.error({ error: error.message, stack: error.stack }, 'AI model like failed');
       return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
     }
   });
