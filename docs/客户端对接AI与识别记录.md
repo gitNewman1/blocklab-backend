@@ -118,6 +118,52 @@
 | 审核驳回 | POST | `/api/admin/ai/reviews/{modelId}/reject`（body `{reason}`，留痕审核人/时间） |
 | 精选设置 | POST | `/api/admin/ai/featured`（body `{modelId, featured}`） |
 
+## 6. 站内通知中心（2026-12-04 新增）
+
+拉取式通知，覆盖三个场景：**AI 生成完成/失败**、**作品审核通过/未通过**、**AI 模型审核通过/未通过**、**作品被点赞**（自己点赞/取消赞不通知）。
+
+### 6.1 通知列表
+
+- **接口**：`GET /api/notifications?limit=20&cursor=`（**必须登录**）
+- **响应**：
+```json
+{
+  "success": true,
+  "data": [{
+    "id": "uuid",
+    "type": "ai_job_done",
+    "title": "AI 模型已生成",
+    "body": "「一座红色的小灯塔」已生成完成，去看看吧",
+    "refType": "aiModel",
+    "refId": "m_xxx",
+    "read": false,
+    "createdAt": "2026-12-04T06:18:07.003Z"
+  }],
+  "nextCursor": "..."
+}
+```
+- `type` 取值：`ai_job_done` / `ai_job_failed` / `ai_review_approved` / `ai_review_rejected` / `work_review_approved` / `work_review_rejected` / `like_received`
+- `refType`+`refId` 用于点击跳转（如 `aiModel` → 模型详情、`work` → 作品）
+- `unread=true` 参数可只拉未读；`nextCursor` 非空表示还有下一页
+
+### 6.2 未读数（App 角标）
+
+- **接口**：`GET /api/notifications/unread-count`（必须登录）
+- **响应**：`data: { count: 3 }`
+
+### 6.3 标记已读
+
+- **单条**：`POST /api/notifications/{id}/read`
+- **全部**：`POST /api/notifications/read-all`
+
+### 6.4 客户端建议
+
+- 启动/进入「我的」时拉 `unread-count` 显示角标；通知中心下拉刷新拉列表
+- AI 生成中的任务页继续轮询 job 状态（`2.2`）不变，通知是补充
+- 离线推送（华为 Push Kit / 微信订阅消息）为二期，接口不变
+
+## 7. 后台管理接口（供 admin 页/运营使用）
+
 ## 6. 环境配置与注意事项
 
 - 后端新增可选环境变量 `DESIGN_SERVICE_URL`（生成服务地址，默认 `http://127.0.0.1:5179`；生产部署时指向 5178）
