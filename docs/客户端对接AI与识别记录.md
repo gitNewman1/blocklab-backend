@@ -162,6 +162,27 @@
 - AI 生成中的任务页继续轮询 job 状态（`2.2`）不变，通知是补充
 - 离线推送（华为 Push Kit / 微信订阅消息）为二期，接口不变
 
+## 6A. AI 模型点赞与我的点赞（2026-12-04 新增）
+
+### 点赞 / 取消点赞 AI 模型
+
+- **接口**：`POST /api/ai/models/{modelId}/like`（**必须登录**），切换式：已赞则取消、未赞则点赞
+- **响应**：`data: { modelId, liked, likeCount }`
+- 被赞时模型作者会收到站内通知（自赞/取消赞不发）
+- 灵感广场、AI 灵感库、模型详情、我的 AI 模型列表均已返回 `likeCount`（点赞总数）与 `liked`（当前用户是否已赞，未登录恒为 false）
+
+### 我的点赞列表（「我的」页面入口）
+
+- **接口**：`GET /api/users/my-likes?limit=20&cursor=`（**必须登录**）
+- **响应**：`data: [{ type, refId, title, coverUrl, isPublic, likedAt }]`，按点赞时间倒序；`nextCursor` 分页
+- `type`: `work`（点赞过的作品，`refId` 为作品 id）| `aiModel`（点赞过的 AI 模型，`refId` 为 modelId）
+- 注意：点赞的模型若作者后来撤回公开（private），条目仍在列表中但 `isPublic:false`，详情接口仅作者可查
+
+### 个人获赞统计
+
+- **接口**：`GET /api/users/{userId}/profile`（`2.x` 系列既有接口）
+- **新增字段**：`receivedLikes` —— 获赞总数 = 本人作品被赞数 + 本人 AI 模型被赞数（原 `likeCount` 仍为作品被赞数，保留兼容）
+
 ## 7. 后台管理接口（供 admin 页/运营使用）
 
 ## 6. 环境配置与注意事项
