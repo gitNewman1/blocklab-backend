@@ -48,6 +48,7 @@
     .badge-warning { background: #fff3cd; color: #856404; }
     .badge-danger { background: #f8d7da; color: #721c24; }
     .badge-huawei { background: #fdeaea; color: #c7000b; }
+    .badge-muted { background: #ecf0f1; color: #7f8c8d; }
     .avatar-cell { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; vertical-align: middle; }
     .img-preview { max-width: 100px; max-height: 100px; object-fit: cover; border-radius: 4px; }
     /* 精选单选框：方形外观，行内仅可选中一个（radio 单选保证） */
@@ -75,6 +76,7 @@
       <div class="nav-item" data-section="recommended">推荐商品</div>
       <div class="nav-item" data-section="works">作品管理</div>
       <div class="nav-item" data-section="work-review">作品审核<span id="review-badge" style="display:none;background:#e74c3c;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:6px;">0</span></div>
+      <div class="nav-item" data-section="ai-review">AI 审核</div>
       <div class="nav-item" data-section="users">用户管理</div>
       <div class="nav-item" data-section="inference-model">推理模型</div>
       <div class="nav-item" data-section="feedback">意见反馈</div>
@@ -156,6 +158,22 @@
       </div>
 
       <!-- 意见反馈 -->
+      <!-- AI 审核 -->
+      <div id="ai-review-section" class="section">
+        <div class="header">
+          <h2>AI 审核</h2>
+          <select id="ai-review-status-filter" onchange="loadAiReviews()" style="padding:8px;border:1px solid #ddd;border-radius:4px;">
+            <option value="pending">待审核</option>
+            <option value="approved">已通过（广场可见）</option>
+            <option value="rejected">已驳回</option>
+            <option value="private">私密 / 已下架</option>
+          </select>
+        </div>
+        <div class="card">
+          <div id="ai-review-list" class="loading">加载中...</div>
+        </div>
+      </div>
+
       <div id="feedback-section" class="section">
         <div class="header">
           <h2>意见反馈</h2>
@@ -426,6 +444,7 @@
       else if (section === 'users') loadUsers();
       else if (section === 'feedback') loadFeedback();
       else if (section === 'work-review') loadWorkReview();
+      else if (section === 'ai-review') loadAiReviews();
       else if (section === 'stats') loadStats();
       else if (section === 'inference-model') loadInferenceModel();
     }
@@ -1075,6 +1094,75 @@
           <td>${esc(u.createdAt)}</td>
         </tr>`).join('')}</tbody>
       </table>`;
+    }
+
+    // ---- AI 审核 ----
+    async function loadAiReviews() {
+      const el = document.getElementById('ai-review-list');
+      el.innerHTML = '<div class="loading">加载中...</div>';
+      const status = (document.getElementById('ai-review-status-filter') || {}).value || 'pending';
+      try {
+        const res = await fetch(API + '/api/admin/ai/reviews?status=' + status + '&limit=100');
+        const json = await res.json();
+        const rows = (json && json.data) || [];
+        if (!rows.length) { el.innerHTML = '<div class="empty">该状态下暂无模型</div>'; return; }
+        const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const badge = st => ({approved:'badge-success', pending:'badge-warning', rejected:'badge-danger'}[st] || 'badge-muted');
+        const label = st => ({approved:'已通过', pending:'待审核', rejected:'已驳回'}[st] || '私密');
+        el.innerHTML = `<table class="table">
+          <thead><tr><th>封面</th><th>Prompt</th><th>规模</th><th>状态</th><th>审核备注</th><th>精选</th><th>提交时间</th><th>操作</th></tr></thead>
+          <tbody>${rows.map(r => `<tr>
+            <td>${r.coverUrl ? `<img src="${esc(r.coverUrl)}" class="img-preview" onerror="this.style.visibility='hidden'">` : '<span style="color:#bbb">-</span>'}</td>
+            <td style="max-width:220px">${esc(r.prompt)}</td>
+            <td>${r.parts == null ? '-' : r.parts + ' 块 / ' + (r.colors == null ? '?' : r.colors) + ' 色'}</td>
+            <td><span class="badge ${badge(r.reviewStatus)}">${label(r.reviewStatus)}</span></td>
+            <td style="max-width:140px;font-size:12px">${esc(r.reviewNote) || '-'}</td>
+            <td>${r.featured ? '<span class="badge badge-warning">精选</span>' : '<span style="color:#bbb">-</span>'}</td>
+            <td>${esc(r.createdAt)}</td>
+            <td style="white-space:nowrap">
+              ${r.reviewStatus === 'pending' ? `
+                <button class="btn btn-success" onclick="aiReviewAction('approve','${esc(r.modelId)}')">通过</button>
+                <button class="btn btn-danger" onclick="aiReviewAction('reject','${esc(r.modelId)}')">驳回</button>` : ''}
+              ${r.reviewStatus === 'approved' ? `<button class="btn btn-warning" style="background:#f39c12;color:#fff" onclick="aiReviewAction('unpublish','${esc(r.modelId)}')">下架</button>` : ''}
+              <button class="btn ${r.featured ? '' : 'btn-primary'}" style="${r.featured ? 'background:#95a5a6;color:#fff' : ''}" onclick="toggleAiFeatured('${esc(r.modelId)}', ${!r.featured})">${r.featured ? '取消精选' : '设为精选'}</button>
+            </td>
+          </tr>`).join('')}</tbody>
+        </table>`;
+      } catch(e) { el.innerHTML = '<div class="empty">加载失败</div>'; }
+    }
+
+    async function aiReviewAction(action, modelId) {
+      let body = {};
+      if (action === 'reject') {
+        const reason = prompt('驳回原因（可选，会展示给用户）：') || '';
+        if (reason === null) return;
+        body = { reason };
+      }
+      if (action === 'unpublish' && !confirm('确认下架该模型？（从灵感广场移回私密）')) return;
+      if (action === 'approve' && !confirm('确认审核通过并公开到灵感广场？')) return;
+      try {
+        const res = await fetch(API + '/api/admin/ai/reviews/' + modelId + '/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const json = await res.json();
+        if (!json.success) { alert('操作失败：' + (json.message || '未知错误')); return; }
+        loadAiReviews();
+      } catch(e) { alert('操作失败：' + e.message); }
+    }
+
+    async function toggleAiFeatured(modelId, featured) {
+      try {
+        const res = await fetch(API + '/api/admin/ai/featured', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelId, featured })
+        });
+        const json = await res.json();
+        if (!json.success) { alert('操作失败：' + (json.message || '未知错误')); return; }
+        loadAiReviews();
+      } catch(e) { alert('操作失败：' + e.message); }
     }
 
     // ---- Feedback ----

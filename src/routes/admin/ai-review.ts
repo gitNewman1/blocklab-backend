@@ -133,6 +133,38 @@ export async function adminAiReviewRoutes(app: FastifyInstance) {
     }
   });
 
+  // 下架：已公开的模型回到私密（仅 approved 可下架）
+  app.post('/reviews/:modelId/unpublish', {
+    schema: {
+      tags: ['Admin Data'],
+      summary: '下架模型（从灵感广场移回私密）',
+      params: { type: 'object', required: ['modelId'], properties: { modelId: { type: 'string' } } },
+      body: { type: 'object', properties: { reason: { type: 'string', maxLength: 500 } } }
+    }
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { modelId } = request.params as { modelId: string };
+      const body = (request.body ?? {}) as { reason?: string };
+      const meta = await prisma.aiModelMeta.findUnique({ where: { modelId } });
+      if (!meta) {
+        return reply.code(404).send({ success: false, message: '模型不存在', error: 'AI_MODEL_NOT_FOUND' });
+      }
+      const updated = await prisma.aiModelMeta.update({
+        where: { modelId },
+        data: {
+          reviewStatus: 'private',
+          publishedAt: null,
+          reviewNote: body.reason ?? '后台下架',
+          reviewedBy: 'admin',
+          reviewedAt: new Date()
+        }
+      });
+      return reply.send({ success: true, message: '已下架', data: { modelId, reviewStatus: updated.reviewStatus } });
+    } catch (error: any) {
+      return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
+    }
+  });
+
   // 官方精选设置（首页 AI 灵感库数据源）
   app.post('/featured', {
     schema: {
