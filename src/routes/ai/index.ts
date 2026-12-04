@@ -2,10 +2,13 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { PrismaClient } from '@prisma/client';
 import { optionalAuth, requireAuth } from '../../plugins/auth';
 import { DesignService, DesignModelDetail } from '../../services/ai-design.service';
+import { notify } from '../../services/notification.service';
 import { config } from '../../config';
 
 const prisma = new PrismaClient();
 const designService = new DesignService();
+
+const TERMINAL_JOB_STATUSES = ['done', 'failed'];
 
 const REVIEW_STATUSES = ['private', 'pending', 'approved', 'rejected'] as const;
 
@@ -91,6 +94,18 @@ async function syncJob(job: { id: string; userId: string; prompt: string; status
     where: { id: job.id },
     data: { status: next.status, modelId: next.modelId ?? null }
   });
+  // 首次到达终态时写站内通知（客户端轮询回填与定时扫描共用此路径，天然去重）
+  if (TERMINAL_JOB_STATUSES.includes(next.status) && !TERMINAL_JOB_STATUSES.includes(job.status)) {
+    const done = next.status === 'done';
+    await notify({
+      userId: job.userId,
+      type: done ? 'ai_job_done' : 'ai_job_failed',
+      title: done ? 'AI 模型已生成' : 'AI 生成失败',
+      body: done ? `「${job.prompt}」已生成完成，去看看吧` : `「${job.prompt}」生成失败，请重试`,
+      refType: done ? 'aiModel' : 'aiJob',
+      refId: done ? (next.modelId ?? null) : job.id
+    });
+  }
   if (next.status === 'done' && next.modelId) {
     await upsertMeta({ modelId: next.modelId, userId: job.userId, prompt: job.prompt }).catch(() => null);
   }

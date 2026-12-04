@@ -24,6 +24,7 @@ import { adminUserRoutes } from './routes/admin/users';
 import { adminAiReviewRoutes } from './routes/admin/ai-review';
 import { aiRoutes } from './routes/ai';
 import { recognitionRecordRoutes } from './routes/recognition/records';
+import { notificationRoutes } from './routes/notifications';
 import { adminFeaturedRoutes } from './routes/admin/featured';
 import { userUploadRoutes } from './routes/upload/image';
 import { statsRoutes, adminStatsRoutes } from './routes/stats';
@@ -85,6 +86,7 @@ export async function buildApp() {
   await app.register(adminAiReviewRoutes, { prefix: '/api/admin/ai' });
   await app.register(aiRoutes, { prefix: '/api/ai' });
   await app.register(recognitionRecordRoutes, { prefix: '/api/recognition' });
+  await app.register(notificationRoutes, { prefix: '/api/notifications' });
   await app.register(adminFeaturedRoutes, { prefix: '/api/admin/featured' });
   await app.register(workRoutes, { prefix: '/api/works' });
   await app.register(userRoutes, { prefix: '/api/users' });

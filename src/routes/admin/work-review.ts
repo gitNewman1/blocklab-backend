@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { PrismaClient } from '@prisma/client';
+import { notify } from '../../services/notification.service';
 
 const prisma = new PrismaClient();
 
@@ -102,6 +103,14 @@ export async function adminWorkReviewRoutes(app: FastifyInstance) {
         data: { reviewStatus: 'approved', reviewReason: null, isPublic: true },
         select: adminWorkFields
       });
+      await notify({
+        userId: work.userId,
+        type: 'work_review_approved',
+        title: '作品审核通过',
+        body: '你的作品已通过审核并公开到趣搭',
+        refType: 'work',
+        refId: String(id)
+      });
       return reply.send({ success: true, message: 'Work approved', data: toRow(work) });
     } catch (error: any) {
       if (error.code === 'P2025') {
@@ -128,6 +137,14 @@ export async function adminWorkReviewRoutes(app: FastifyInstance) {
         where: { id },
         data: { reviewStatus: 'rejected', reviewReason: reason ?? null, isPublic: false },
         select: adminWorkFields
+      });
+      await notify({
+        userId: work.userId,
+        type: 'work_review_rejected',
+        title: '作品审核未通过',
+        body: reason ? `你的作品未通过审核：${reason}` : '你的作品未通过审核，可修改后重新申请',
+        refType: 'work',
+        refId: String(id)
       });
       return reply.send({ success: true, message: 'Work rejected', data: toRow(work) });
     } catch (error: any) {

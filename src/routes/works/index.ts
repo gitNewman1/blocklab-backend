@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { Hunyuan3dService } from '../../services/hunyuan3d.service';
 import { requireAuth, optionalAuth } from '../../plugins/auth';
 import { msgSecCheck } from '../../services/wechat.service';
+import { notify } from '../../services/notification.service';
 
 const prisma = new PrismaClient();
 const hunyuan3d = new Hunyuan3dService();
@@ -296,7 +297,7 @@ export async function workRoutes(app: FastifyInstance) {
       const workId = Number((request.params as any).id);
       const userId = request.user!.userId;
 
-      const work = await prisma.work.findUnique({ where: { id: workId }, select: { id: true } });
+      const work = await prisma.work.findUnique({ where: { id: workId }, select: { id: true, userId: true, name: true } });
       if (!work) return reply.code(404).send({ success: false, message: 'Work not found', error: 'WORK_NOT_FOUND' });
 
       const existing = await prisma.workLike.findUnique({ where: { userId_workId: { userId, workId } } });
@@ -304,6 +305,17 @@ export async function workRoutes(app: FastifyInstance) {
         await prisma.workLike.delete({ where: { userId_workId: { userId, workId } } });
       } else {
         await prisma.workLike.create({ data: { userId, workId } });
+        // 点赞通知：通知作品作者（自己点赞不发）
+        if (work.userId && work.userId !== userId) {
+          await notify({
+            userId: work.userId,
+            type: 'like_received',
+            title: '收到新点赞',
+            body: '有人赞了你的作品',
+            refType: 'work',
+            refId: String(workId)
+          });
+        }
       }
 
       const likeCount = await prisma.workLike.count({ where: { workId } });

@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { PrismaClient } from '@prisma/client';
 import { DesignService } from '../../services/ai-design.service';
 import { config } from '../../config';
+import { notify } from '../../services/notification.service';
 
 const prisma = new PrismaClient();
 const designService = new DesignService();
@@ -101,6 +102,14 @@ export async function adminAiReviewRoutes(app: FastifyInstance) {
           colors
         }
       });
+      await notify({
+        userId: meta.userId,
+        type: 'ai_review_approved',
+        title: 'AI 模型审核通过',
+        body: '你的 AI 模型已通过审核并公开到灵感广场',
+        refType: 'aiModel',
+        refId: modelId
+      });
       return reply.send({ success: true, message: '已审核通过并公开', data: { modelId, reviewStatus: updated.reviewStatus } });
     } catch (error: any) {
       return reply.code(500).send({ success: false, message: error.message, error: 'INTERNAL_ERROR' });
@@ -126,6 +135,14 @@ export async function adminAiReviewRoutes(app: FastifyInstance) {
       const updated = await prisma.aiModelMeta.update({
         where: { modelId },
         data: { reviewStatus: 'rejected', reviewNote: body.reason ?? null, reviewedBy: 'admin', reviewedAt: new Date(), publishedAt: null }
+      });
+      await notify({
+        userId: meta.userId,
+        type: 'ai_review_rejected',
+        title: 'AI 模型审核未通过',
+        body: body.reason ? `你的 AI 模型未通过审核：${body.reason}` : '你的 AI 模型未通过审核，可修改后重新申请',
+        refType: 'aiModel',
+        refId: modelId
       });
       return reply.send({ success: true, message: '已驳回', data: { modelId, reviewStatus: updated.reviewStatus, reason: updated.reviewNote } });
     } catch (error: any) {
